@@ -279,28 +279,55 @@ channel name or a malformed payload is dropped rather than adopted. Pass
 
 When the client reports the session ended — cleared storage, a new browser
 profile, a revoked token — the person may **still** hold a live session on the
-issuer itself. Before showing a sign-in screen, an app may spend one
-navigation finding out:
+issuer itself. `attemptSilentReauth` is the shell's own recovery step: before
+showing a sign-in screen, it spends one top-level navigation finding out.
+Call it from the callback route's page load, and from `auth.subscribe` when
+the session ends:
 
 ```ts
-auth.subscribe((tokens) => {
-  if (tokens !== null) return
-  const url = new URL(`${ISSUER}/oauth/authorize`)
-  url.searchParams.set("prompt", "none")
-  url.searchParams.set("client_id", "runsheet-console")
-  url.searchParams.set("redirect_uri", `${origin}/auth/callback`)
-  url.searchParams.set("response_type", "code")
-  url.searchParams.set("state", encodeWhereTheyWere(location))
-  window.location.assign(url)          // top-level. See below.
+import { attemptSilentReauth, createCodeExchange } from "@latchkey/shell"
+
+const exchangeCode = createCodeExchange({
+  tokenEndpoint: `${ISSUER}/oauth/token`,
+  clientId: "runsheet-console",
 })
+
+function trySilentReauth() {
+  return attemptSilentReauth({
+    auth,
+    authorizeEndpoint: `${ISSUER}/oauth/authorize`,
+    clientId: "runsheet-console",
+    redirectUri: `${origin}/auth/callback`,
+    exchangeCode,
+    onLoginRequired: () => showSignInScreen(),
+  })
+}
+
+auth.subscribe((tokens) => {
+  if (tokens === null) void trySilentReauth()
+})
+
+// On the callback route's page load, the same call reads `code` or `error`
+// off the URL instead of redirecting:
+void trySilentReauth()
 ```
 
-A live issuer session comes back as an ordinary authorization code, with
-nothing rendered and no one interrupted; anything else comes back as
-`?error=login_required`, which is the app's signal that a real, visible
-sign-in is warranted. Carry where the person was in `state` (or in the
-`redirect_uri`'s own path) so the round trip returns them there, and guard the
-attempt so a `login_required` cannot bounce into another one.
+Called with nothing in the URL, it builds `{authorizeEndpoint}?prompt=none&…`
+and redirects top-level. A live issuer session comes back as an ordinary
+authorization code — `attemptSilentReauth` exchanges it with `exchangeCode`
+and hands the result to `auth.adopt()`, with nothing rendered and no one
+interrupted. Anything else comes back as `?error=login_required` (or
+`interaction_required` / `consent_required`), and `onLoginRequired` fires —
+the app's signal that a real, visible sign-in is warranted.
+
+**It never loops.** A guard kept in `sessionStorage` (pass `storage` to use
+something else) means only the *first* "no session" trigger per guard costs a
+navigation or an `onLoginRequired` call; a sleeping laptop's wake check, a
+focus event and a re-render all land on the same guard and do nothing once an
+attempt has run. Call `resetSilentReauthGuard()` after an explicit, visible
+sign-in so a later session-ended event gets to try again. Carry where the
+person was with `buildParams` (into `state`, or into `redirectUri`'s own
+path) so the round trip can return them there.
 
 **This must be a top-level redirect. Never a hidden iframe.** The classic
 silent-re-auth shape — an iframe pointing at `/oauth/authorize` — does not
@@ -309,8 +336,10 @@ an iframe on the app's origin it is a third-party cookie, blocked by Safari's
 ITP and being phased out in Chrome. The iframe would be sent without it, the
 issuer would correctly answer `login_required`, and the app would conclude the
 person is signed out **while they are not** — the exact failure this client
-exists to end, dressed as a feature. The navigation is the price of being
-right in every current browser.
+exists to end, dressed as a feature. `attemptSilentReauth`'s `redirect` option
+exists to let a test replace `window.location.assign`, not to let an app swap
+in an iframe: the navigation is the price of being right in every current
+browser.
 
 ## URL scheme
 
