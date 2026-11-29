@@ -260,7 +260,7 @@ export function OrgSwitcher({ loading = false }: { loading?: boolean }) {
           <span
             data-slot="invite-badge"
             aria-hidden="true"
-            className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-semibold text-primary-foreground ring-2 ring-sidebar group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:size-2 group-data-[collapsible=icon]:min-w-0 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:text-[0]"
+            className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[0.625rem] leading-none font-semibold text-primary-foreground ring-2 ring-sidebar group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:size-2 group-data-[collapsible=icon]:min-w-0 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:text-[0]"
           >
             {inviteCount}
           </span>
@@ -581,7 +581,7 @@ export function SwitcherPanel({
                 key={invitation.id}
                 value={`inv:${invitation.id}`}
                 onSelect={() => onInvitation(invitation.id)}
-                className="h-[42px] gap-2.5"
+                className="h-[2.625rem] gap-2.5"
               >
                 <OrgAvatar name={invitation.orgName} size={20} tone="neutral" />
                 <span className="grid min-w-0 flex-1 leading-tight">
