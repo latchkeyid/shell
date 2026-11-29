@@ -4,9 +4,9 @@ import { cn } from "../lib/utils"
 import { initials } from "../lib/text"
 
 const sizes = {
-  16: "size-4 rounded-[4px] text-[9px]",
-  20: "size-5 rounded-[5px] text-[10px]",
-  24: "size-6 rounded-[5px] text-[10px]",
+  16: "size-4 rounded-[4px] text-[0.5625rem]",
+  20: "size-5 rounded-[5px] text-[0.625rem]",
+  24: "size-6 rounded-[5px] text-[0.625rem]",
   28: "size-7 rounded-md text-xs",
   32: "size-8 rounded-md text-sm",
 } as const
