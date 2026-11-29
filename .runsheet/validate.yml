@@ -1,0 +1,12 @@
+# What a Mesh node runs to attest a head of latchkeyid/shell (runsheet ADR
+# 032). The shell is a TypeScript library with no build output, so the
+# typecheck and the vitest suite are its validation. The Playwright suite
+# (npm run test:e2e) joins once Mesh's validation pods have room for a
+# browser (runsheet/mesh a-service-container-has-room-for-a-browser).
+suites:
+  - name: typecheck
+    kind: typecheck
+    command: npm run typecheck
+  - name: unit
+    kind: unit
+    command: npm test
