@@ -17,6 +17,7 @@ import {
   SidebarMenuSkeleton,
   SidebarRail,
   SidebarTrigger,
+  useSidebar,
 } from "../components/ui/sidebar"
 import { modKeyLabel } from "../lib/text"
 import { cn } from "../lib/utils"
@@ -287,6 +288,7 @@ function NavRow({
   onTogglePin: () => void
 }) {
   const Icon = item.icon
+  const { isMobile, setOpenMobile } = useSidebar()
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -299,7 +301,13 @@ function NavRow({
           recent && "text-muted-foreground",
         )}
       >
-        <ShellLink href={item.href} aria-current={active ? "page" : undefined}>
+        <ShellLink
+          href={item.href}
+          aria-current={active ? "page" : undefined}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false)
+          }}
+        >
           {Icon ? <Icon strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" /> : null}
           <span className="flex-1 truncate">{item.label}</span>
           {item.count != null && (

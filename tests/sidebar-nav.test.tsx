@@ -1,11 +1,14 @@
 import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { BugIcon, SettingsIcon } from "lucide-react"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { Sidebar, SidebarContent, SidebarProvider } from "@/components/ui/sidebar"
+import { Sidebar, SidebarContent, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { AnchorLink } from "@/shell/link"
+import { ShellContextProvider, type ShellContextValue } from "@/shell/shell-context"
 import { SidebarGroups } from "@/shell/sidebar-nav"
-import type { NavGroup } from "@/shell/types"
+import { defaultPaths, type NavGroup } from "@/shell/types"
 
 const noop = () => {}
 
@@ -119,5 +122,100 @@ describe("SidebarGroups: single-level fallback (no group carries an icon)", () =
       .getByRole("link", { name: /Performance/ })
       .closest('[data-slot="sidebar-menu-button"]')
     expect(performanceButton).toHaveAttribute("data-active", "true")
+  })
+})
+
+describe("AppSidebar: mobile drawer (useIsMobile true)", () => {
+  const groups: NavGroup[] = [
+    {
+      id: "monitor",
+      label: "Monitor",
+      icon: BugIcon,
+      items: [{ id: "issues", label: "Issues", href: "/issues" }],
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: SettingsIcon,
+      placement: "bottom",
+      items: [{ id: "general", label: "General", href: "/settings/general" }],
+    },
+  ]
+
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 500 })
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1024 })
+  })
+
+  function renderMobile() {
+    const navigate = vi.fn()
+    const shell: ShellContextValue = {
+      app: { id: "test", name: "Test" },
+      session: { user: { id: "u1", email: "u1@example.com" }, orgs: [], invitations: [], canCreateOrg: false, staff: false },
+      currentOrg: undefined,
+      nav: groups,
+      paths: defaultPaths,
+      callbacks: { onSwitch: noop },
+      registry: {},
+      LinkComponent: AnchorLink,
+      currentPath: "/",
+      navigate,
+      orgSwitcher: { open: false },
+      setOrgSwitcher: noop,
+      scopePicker: { open: false },
+      setScopePicker: noop,
+      environmentPicker: { open: false },
+      setEnvironmentPicker: noop,
+      palette: { open: false },
+      setPalette: noop,
+      switching: false,
+      setSwitching: noop,
+      contextCommands: [],
+      registerCommands: () => noop,
+    }
+
+    render(
+      <ShellContextProvider value={shell}>
+        <TooltipProvider>
+          <SidebarProvider>
+            {/* Mirrors PageActionBar's trigger, which lives outside the Sidebar/Sheet tree. */}
+            <SidebarTrigger aria-label="Toggle sidebar" />
+            <Sidebar collapsible="icon">
+              <SidebarContent>
+                <SidebarGroups groups={groups} activeItem={undefined} isPinned={() => false} onTogglePin={noop} />
+              </SidebarContent>
+            </Sidebar>
+          </SidebarProvider>
+        </TooltipProvider>
+      </ShellContextProvider>,
+    )
+
+    return { navigate }
+  }
+
+  it("opens the rail and panel together inside one drawer, navigates and closes it on a panel row click, and closes on Escape without navigating", async () => {
+    const user = userEvent.setup()
+    const { navigate } = renderMobile()
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Toggle sidebar" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog.querySelector('[data-slot="nav-rail"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-slot="nav-panel"]')).not.toBeNull()
+
+    const issuesLink = screen.getByRole("link", { name: "Issues" })
+    await user.click(issuesLink)
+    expect(navigate).toHaveBeenCalledWith("/issues")
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Toggle sidebar" }))
+    await screen.findByRole("dialog")
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(navigate).toHaveBeenCalledTimes(1)
   })
 })
