@@ -15,7 +15,14 @@
  *  fallback is `withAuthRetry`, next door. */
 
 import { readJson, removeKey, writeJson } from "../lib/storage"
-import { createCrossTabChannel, createNullChannel, type CrossTabChannel } from "./cross-tab"
+import {
+  createCrossTabChannel,
+  createCrossTabLock,
+  createNullChannel,
+  createNullLock,
+  type CrossTabChannel,
+  type CrossTabLock,
+} from "./cross-tab"
 
 /** localStorage key holding the token set. */
 export const DEFAULT_STORAGE_KEY = "latchkey.tokens"
@@ -203,6 +210,12 @@ export interface AuthClientOptions {
   channel?: CrossTabChannel | null
   /** Name of the default channel. Defaults to `${storageKey}.sync`. */
   channelName?: string
+  /** What makes the token-endpoint call exclusive across tabs. Defaults to
+   *  the Web Locks API falling back to no exclusion; pass null to run this
+   *  client on its own. */
+  lock?: CrossTabLock | null
+  /** Name of the default lock. Defaults to `${storageKey}.lock`. */
+  lockName?: string
 }
 
 export type TokensListener = (tokens: Tokens | null) => void
@@ -221,6 +234,7 @@ export class AuthClient {
   private readonly win: ListenerTarget | null
   private readonly doc: (ListenerTarget & { visibilityState?: string }) | null
   private readonly channel: CrossTabChannel
+  private readonly lock: CrossTabLock
 
   private readonly listeners = new Set<TokensListener>()
   private unlisten: (() => void) | null = null
@@ -256,6 +270,10 @@ export class AuthClient {
       options.channel === undefined
         ? createCrossTabChannel(options.channelName ?? `${this.storageKey}.sync`)
         : (options.channel ?? createNullChannel())
+    this.lock =
+      options.lock === undefined
+        ? createCrossTabLock(options.lockName ?? `${this.storageKey}.lock`)
+        : (options.lock ?? createNullLock())
 
     if (options.tokens === undefined) {
       this.tokens = readTokens(this.storageKey)
@@ -356,11 +374,16 @@ export class AuthClient {
     this.emit()
   }
 
-  /** Rotate the refresh token. Concurrent callers share exactly one network
-   *  call — including its retries — and all resolve to its result. */
+  /** Rotate the refresh token. Concurrent callers on this tab share exactly
+   *  one network call — including its retries — and all resolve to its
+   *  result. Across tabs, the cross-tab lock makes the exchange itself
+   *  exclusive: a tab that queues behind another's rotation presents the
+   *  token it held when it queued, not the one it is handed on release, so a
+   *  sibling's rotation that lands first is adopted instead of repeated. */
   refresh(): Promise<Tokens> {
     if (this.inFlight) return this.inFlight
-    const flight = this.rotate().finally(() => {
+    const presented = this.tokens
+    const flight = this.lock.acquire(() => this.rotate(presented)).finally(() => {
       if (this.inFlight === flight) this.inFlight = null
     })
     this.inFlight = flight
@@ -378,10 +401,20 @@ export class AuthClient {
     return (await this.refresh()).access_token
   }
 
-  private async rotate(): Promise<Tokens> {
+  private async rotate(presented: Tokens | null): Promise<Tokens> {
+    if (!holdsSession(presented)) {
+      throw new AuthError("no_refresh_token", "no refresh token to rotate")
+    }
+    // The lock may have queued this call behind a sibling tab's rotation of
+    // this very token: by the time it runs, that rotation's broadcast has
+    // already been adopted onto `this.tokens`. Presenting the spent token
+    // would only earn an `invalid_grant` for a session that is alive.
     const held = this.tokens
     if (!holdsSession(held)) {
-      throw new AuthError("no_refresh_token", "no refresh token to rotate")
+      throw new AuthError("stopped", "the session ended while the refresh was queued")
+    }
+    if (held.refresh_token !== presented.refresh_token) {
+      return held
     }
     let last: unknown
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {

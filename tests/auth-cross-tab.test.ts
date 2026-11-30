@@ -13,6 +13,7 @@ import {
   createStorageChannel,
   type CrossTabChannel,
   type CrossTabHandler,
+  type CrossTabLock,
   type StorageEventLike,
   type StorageEventTarget,
 } from "@/auth/cross-tab"
@@ -78,6 +79,25 @@ function bus() {
           mine.clear()
         },
       }
+    },
+  }
+}
+
+/** A lock shared the way `navigator.locks` would be across tabs: requests
+ *  queue onto one tail, so only one holder's `fn` runs at a time, in the
+ *  order they asked. jsdom has no Web Locks API, so this stands in for it
+ *  wherever a test needs real cross-tab exclusion rather than the no-op
+ *  fallback `createCrossTabLock` picks in its absence. */
+function lock(): CrossTabLock {
+  let tail: Promise<unknown> = Promise.resolve()
+  return {
+    acquire<T>(fn: () => Promise<T>): Promise<T> {
+      const started = tail.then(fn, fn)
+      tail = started.then(
+        () => undefined,
+        () => undefined,
+      )
+      return started
     },
   }
 }
@@ -234,6 +254,36 @@ describe("cross-tab coordination", () => {
     })
 
     tab.stop()
+  })
+
+  it("makes exactly one exchange call when both tabs hit a stale token without awaiting between them", async () => {
+    const wire = bus()
+    const sharedLock = lock()
+    // An access token already inside the stale window: both tabs see a
+    // reason to refresh the instant they are asked for one.
+    seed("rt_0", 1)
+
+    const exchangeA = vi.fn(async (_refreshToken: string) => rotated("rt_1", 3600))
+    const exchangeB = vi.fn(async (_refreshToken: string) => rotated("rt_wrong", 3600))
+    const tabA = new AuthClient({ exchange: exchangeA, channel: wire.port(), lock: sharedLock, win: null, doc: null })
+    const tabB = new AuthClient({ exchange: exchangeB, channel: wire.port(), lock: sharedLock, win: null, doc: null })
+    tabA.start()
+    tabB.start()
+
+    // Neither call is awaited before the other starts: this is the race the
+    // lock exists for.
+    const fromA = tabA.getAccessToken()
+    const fromB = tabB.getAccessToken()
+    await Promise.all([fromA, fromB])
+
+    expect(exchangeA.mock.calls.length + exchangeB.mock.calls.length).toBe(1)
+    expect(tabA.snapshot()?.refresh_token).toBe(tabB.snapshot()?.refresh_token)
+    expect(tabA.snapshot()?.access_token).toBe(tabB.snapshot()?.access_token)
+    expect(tabA.isSignedIn()).toBe(true)
+    expect(tabB.isSignedIn()).toBe(true)
+
+    tabA.stop()
+    tabB.stop()
   })
 
   it("stops listening once the client is stopped", async () => {
