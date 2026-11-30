@@ -80,6 +80,15 @@ export interface NavGroup {
   id: string
   label: string
   items: NavItem[]
+  /**
+   * Shown on the group's row in the icon rail. When any group in `nav` carries
+   * one, the sidebar switches from the flat group list to a rail (one row per
+   * group) plus a panel showing the selected group's items; with none, it
+   * falls back to today's single-level list.
+   */
+  icon?: IconComponent
+  /** Rendered after the main groups, pinned near the bottom of the rail. Default "main". */
+  placement?: "main" | "bottom"
 }
 
 export interface ShellApp {

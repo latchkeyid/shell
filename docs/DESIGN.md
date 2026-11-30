@@ -110,7 +110,17 @@ Sidebar contents, top to bottom:
    headers (12px uppercase tracking-wide muted, 16px gap between groups)
    and 28px `SidebarMenuButton size="sm"` rows (14px, lucide 16px icon,
    optional trailing count in mono 12px). **Two levels only**, no
-   accordions; entity sub-pages are Tabs in the action bar.
+   accordions; entity sub-pages are Tabs in the action bar. When any
+   group carries an icon (`NavGroup.icon`), this flat list is replaced
+   by a **rail + panel**: a 48px icon rail (one row per group, its
+   `placement: "bottom"` groups pinned near the rail's bottom edge
+   above the sidebar trigger) selects which single group's items the
+   panel beside it shows, headed by that group's uppercase label; the
+   rail row for the group holding the active item carries
+   `aria-current`. This is still two levels — the rail is the group
+   level, the panel is the item level, exactly one panel visible at a
+   time — not an accordion over the sidebar's own vertical list.
+   Groups with no icon on any of them keep the flat list unchanged.
 4. `SidebarFooter`: a muted "⌘B" hint; NO account menu here.
 
 The **PageActionBar** is sticky (`h-12`, 48px) at the top of the content
