@@ -77,6 +77,42 @@ describe("useHotkey chords", () => {
     expect(second.defaultPrevented).toBe(true)
   })
 
+  it("mod+k and the G O / G P / G E chords fire independently when mounted together, as the shell wires them", () => {
+    const onPalette = vi.fn()
+    const onOrg = vi.fn()
+    const onProject = vi.fn()
+    const onEnv = vi.fn()
+    render(
+      <>
+        <Harness combo="mod+k" onFire={onPalette} allowInInputs />
+        <Harness combo="g o" onFire={onOrg} />
+        <Harness combo="g p" onFire={onProject} />
+        <Harness combo="g e" onFire={onEnv} />
+      </>,
+    )
+
+    press("k", { metaKey: true })
+    expect(onPalette).toHaveBeenCalledTimes(1)
+    expect(onOrg).not.toHaveBeenCalled()
+    expect(onProject).not.toHaveBeenCalled()
+    expect(onEnv).not.toHaveBeenCalled()
+
+    press("g")
+    press("o")
+    expect(onOrg).toHaveBeenCalledTimes(1)
+
+    press("g")
+    press("p")
+    expect(onProject).toHaveBeenCalledTimes(1)
+
+    press("g")
+    press("e")
+    expect(onEnv).toHaveBeenCalledTimes(1)
+
+    // mod+k never fired again, and each chord fired exactly once.
+    expect(onPalette).toHaveBeenCalledTimes(1)
+  })
+
   it("restarts the chord when the first key repeats", () => {
     const onFire = vi.fn()
     render(<Harness combo="g o" onFire={onFire} />)
