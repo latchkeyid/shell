@@ -354,6 +354,24 @@ The active item is the one whose `href` is the longest prefix of
 (`shell.pins.<app>.<userId>` in `localStorage`), seeded by `seedPins`; the
 last five visited items appear under Pinned as Recent.
 
+## Adopting the two-level sidebar
+
+`NavGroup` gained two optional fields:
+
+- `icon?: IconComponent` — shown on the group's row in the icon rail.
+- `placement?: "main" | "bottom"` — pins the group near the bottom of the
+  rail, after the main groups and before the collapse toggle. Default
+  `"main"`.
+
+When any group in `nav` carries an `icon`, the sidebar switches from a flat,
+single-level list to a rail (one row per group) plus a panel showing the
+selected group's items; the rail row for the group holding the active page
+is marked `aria-current`. On mobile the rail and panel share the same
+drawer `Sheet`, and clicking a panel row navigates and closes it.
+
+A console whose nav groups set neither field is unaffected: rendering stays
+the single-level list it was before this feature.
+
 ## Scope chain
 
 The action bar starts with the org crumb (a link to the org home), then the
