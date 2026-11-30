@@ -45,10 +45,14 @@ function baseOptions(overrides: Partial<SilentReauthOptions> = {}): SilentReauth
 }
 
 describe("parsing the callback", () => {
-  it("reads a code or an OIDC error from the query string, and neither from a plain load", () => {
-    expect(parseSilentReauthCallback("?code=abc123&state=xyz")).toEqual({ code: "abc123", error: undefined })
-    expect(parseSilentReauthCallback("?error=login_required")).toEqual({ code: undefined, error: "login_required" })
-    expect(parseSilentReauthCallback("")).toEqual({ code: undefined, error: undefined })
+  it("reads a code, its state, or an OIDC error from the query string, and none of them from a plain load", () => {
+    expect(parseSilentReauthCallback("?code=abc123&state=xyz")).toEqual({ code: "abc123", state: "xyz", error: undefined })
+    expect(parseSilentReauthCallback("?error=login_required")).toEqual({
+      code: undefined,
+      state: undefined,
+      error: "login_required",
+    })
+    expect(parseSilentReauthCallback("")).toEqual({ code: undefined, state: undefined, error: undefined })
   })
 
   it("treats login_required, interaction_required and consent_required alike", () => {
@@ -67,16 +71,26 @@ describe("a live issuer session", () => {
     const exchangeCode = vi.fn(async () => adopted)
     const onLoginRequired = vi.fn()
     const redirect = vi.fn()
+    const storage = memoryStorage()
 
     expect(auth.isSignedIn()).toBe(false)
 
+    // The app's own redirect, started earlier (a plain load with no session):
+    // mints the nonce the callback below must come back with.
+    await attemptSilentReauth(baseOptions({ auth, redirect, storage, location: { search: "" } }))
+    const state = new URL(redirect.mock.calls[0]![0] as string).searchParams.get("state")
+    expect(state).toBeTruthy()
+
+    // The browser lands back from the issuer with a live session: the same
+    // nonce comes back in `state`, alongside the authorization code.
     await attemptSilentReauth(
       baseOptions({
         auth,
         exchangeCode,
         onLoginRequired,
         redirect,
-        location: { search: "?code=abc123&state=xyz" },
+        storage,
+        location: { search: `?code=abc123&state=${state}` },
       }),
     )
 
@@ -86,7 +100,69 @@ describe("a live issuer session", () => {
     expect(auth.snapshot()).toEqual(adopted)
     expect(onLoginRequired).not.toHaveBeenCalled()
     expect(endSession).not.toHaveBeenCalled()
-    expect(redirect).not.toHaveBeenCalled()
+    expect(redirect).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("the callback is checked, not trusted", () => {
+  it("never exchanges or adopts a code with no pending attempt in this tab", async () => {
+    const auth = signedOutClient()
+    const exchangeCode = vi.fn()
+    const storage = memoryStorage() // fresh: no redirect was ever made from here
+
+    await attemptSilentReauth(
+      baseOptions({ auth, exchangeCode, storage, location: { search: "?code=attacker-code&state=whatever" } }),
+    )
+
+    expect(exchangeCode).not.toHaveBeenCalled()
+    expect(auth.isSignedIn()).toBe(false)
+  })
+
+  it("never exchanges or adopts a code whose state does not match the pending attempt's", async () => {
+    const auth = signedOutClient()
+    const exchangeCode = vi.fn()
+    const redirect = vi.fn()
+    const storage = memoryStorage()
+
+    await attemptSilentReauth(baseOptions({ auth, redirect, storage, location: { search: "" } }))
+    expect(redirect).toHaveBeenCalledTimes(1)
+
+    await attemptSilentReauth(
+      baseOptions({ auth, exchangeCode, storage, location: { search: "?code=attacker-code&state=wrong-nonce" } }),
+    )
+
+    expect(exchangeCode).not.toHaveBeenCalled()
+    expect(auth.isSignedIn()).toBe(false)
+  })
+
+  it("never exchanges or adopts a code with no state at all", async () => {
+    const auth = signedOutClient()
+    const exchangeCode = vi.fn()
+    const redirect = vi.fn()
+    const storage = memoryStorage()
+
+    await attemptSilentReauth(baseOptions({ auth, redirect, storage, location: { search: "" } }))
+    expect(redirect).toHaveBeenCalledTimes(1)
+
+    await attemptSilentReauth(baseOptions({ auth, exchangeCode, storage, location: { search: "?code=attacker-code" } }))
+
+    expect(exchangeCode).not.toHaveBeenCalled()
+    expect(auth.isSignedIn()).toBe(false)
+  })
+
+  it("mints a fresh, unguessable nonce for every redirect's state", async () => {
+    const redirectA = vi.fn()
+    const redirectB = vi.fn()
+
+    await attemptSilentReauth(baseOptions({ redirect: redirectA, location: { search: "" } }))
+    await attemptSilentReauth(baseOptions({ redirect: redirectB, location: { search: "" } }))
+
+    const stateA = new URL(redirectA.mock.calls[0]![0] as string).searchParams.get("state")
+    const stateB = new URL(redirectB.mock.calls[0]![0] as string).searchParams.get("state")
+
+    expect(stateA).toBeTruthy()
+    expect(stateB).toBeTruthy()
+    expect(stateA).not.toBe(stateB)
   })
 })
 
@@ -109,6 +185,7 @@ describe("no issuer session: the login loop guard", () => {
     expect(url.searchParams.get("client_id")).toBe("runsheet-console")
     expect(url.searchParams.get("redirect_uri")).toBe(REDIRECT_URI)
     expect(url.searchParams.get("response_type")).toBe("code")
+    expect(url.searchParams.get("state")).toBeTruthy()
 
     // The browser lands back from the issuer: no live session there either.
     await attemptSilentReauth(options("?error=login_required"))

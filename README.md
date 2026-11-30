@@ -326,8 +326,20 @@ navigation or an `onLoginRequired` call; a sleeping laptop's wake check, a
 focus event and a re-render all land on the same guard and do nothing once an
 attempt has run. Call `resetSilentReauthGuard()` after an explicit, visible
 sign-in so a later session-ended event gets to try again. Carry where the
-person was with `buildParams` (into `state`, or into `redirectUri`'s own
-path) so the round trip can return them there.
+person was in `redirectUri`'s own path so the round trip can return them
+there.
+
+**The callback is checked, not trusted.** `attemptSilentReauth` mints a
+random `state` into the guard before every redirect, and a `code` on the
+callback is only exchanged when the guard shows a pending attempt whose
+`state` matches exactly — otherwise it is dropped, not exchanged. The
+callback route is reachable by anyone who can send the person a link, so a
+bare `?code=…` is attacker-controlled input, not proof of a live issuer
+session; without this check an attacker's own authorization code, landed on
+someone else's `redirectUri`, would be exchanged and `adopt`ed into their
+session (and, over the cross-tab channel, every other tab on their origin).
+`state` is reserved for this nonce — a `state` entry in `buildParams` is
+overwritten, never trusted back from the callback.
 
 **This must be a top-level redirect. Never a hidden iframe.** The classic
 silent-re-auth shape — an iframe pointing at `/oauth/authorize` — does not

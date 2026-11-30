@@ -18,7 +18,15 @@
  *  first of them may cost a navigation or a callback. Without it, a person
  *  whose issuer session really is gone would bounce through `prompt=none`
  *  again on every one of those triggers — the login loop this module exists
- *  to prevent. */
+ *  to prevent.
+ *
+ *  The guard also carries a CSRF nonce, minted fresh into `state` on every
+ *  redirect and checked against the callback's `state` before a `code` is
+ *  ever exchanged. The query string a callback route reads is exactly as
+ *  attacker-controlled as any URL a person can be sent — a `code` an
+ *  attacker obtained for their own account, landed on the victim's
+ *  `redirectUri` with no pending attempt or the wrong `state`, is dropped
+ *  rather than exchanged and adopted into the victim's session. */
 
 import type { AuthClient, Tokens } from "./client"
 import { tokensFromResponse } from "./client"
@@ -37,10 +45,14 @@ export function isLoginRequiredError(error: string): boolean {
 }
 
 /** What the issuer's `prompt=none` redirect came back with, read from the
- *  callback URL's query string. Neither present means this call is not a
- *  callback — the page was not reached by returning from the issuer. */
+ *  callback URL's query string. Neither `code` nor `error` present means this
+ *  call is not a callback — the page was not reached by returning from the
+ *  issuer. `state` is read alongside `code` so the callback branch can check
+ *  it against the guard's before trusting the code — see {@link
+ *  attemptSilentReauth}. */
 export interface SilentReauthCallback {
   code?: string
+  state?: string
   error?: string
 }
 
@@ -48,6 +60,7 @@ export function parseSilentReauthCallback(search: string): SilentReauthCallback 
   const params = new URLSearchParams(search)
   return {
     code: params.get("code") ?? undefined,
+    state: params.get("state") ?? undefined,
     error: params.get("error") ?? undefined,
   }
 }
@@ -94,6 +107,42 @@ function defaultStorage(): GuardStorage {
   return safeStorage(sessionStorage)
 }
 
+/** The guard's own anti-CSRF nonce, alongside the "attempted"/"failed"
+ *  status. A `code` on the callback is only ever trusted when it is paired
+ *  with the exact `state` this tab minted for a redirect it made — never
+ *  because a guard merely exists. */
+interface GuardEntry {
+  status: "attempted" | "failed"
+  state?: string
+}
+
+function readGuard(storage: GuardStorage): GuardEntry | null {
+  const raw = storage.getItem(SILENT_REAUTH_GUARD_KEY)
+  if (raw === null) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== "object" || parsed === null) return null
+    const status = (parsed as Record<string, unknown>).status
+    if (status !== "attempted" && status !== "failed") return null
+    const state = (parsed as Record<string, unknown>).state
+    return { status, state: typeof state === "string" ? state : undefined }
+  } catch {
+    return null
+  }
+}
+
+function writeGuard(storage: GuardStorage, entry: GuardEntry): void {
+  storage.setItem(SILENT_REAUTH_GUARD_KEY, JSON.stringify(entry))
+}
+
+/** A CSRF nonce for the `state` param, minted fresh for every redirect. Never
+ *  derived from anything attacker-observable. */
+function randomState(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
 export interface SilentReauthOptions {
   auth: AuthClient
   /** The authorize endpoint, e.g. `${issuer}/oauth/authorize`. */
@@ -108,8 +157,11 @@ export interface SilentReauthOptions {
    *  `consent_required`): time for a real, visible sign-in. Fires at most
    *  once per guard — see the module doc for why. */
   onLoginRequired: () => void
-  /** Extra authorize params — `state` carrying where the person was, most of
-   *  all. */
+  /** Extra authorize params. `state` is reserved: this module mints its own
+   *  CSRF nonce for it and overwrites whatever a `state` entry here sets, so
+   *  the callback can tell a real reply to its own redirect from a `code`
+   *  someone else sent the browser. Carry where the person was in
+   *  `redirectUri`'s own path instead. */
   buildParams?: () => Record<string, string>
   /** The top-level navigation. Defaults to `window.location.assign`. Never
    *  call this with anything that renders in place, such as an iframe. */
@@ -121,7 +173,7 @@ export interface SilentReauthOptions {
   storage?: GuardStorage
 }
 
-function buildAuthorizeUrl(options: SilentReauthOptions): string {
+function buildAuthorizeUrl(options: SilentReauthOptions, state: string): string {
   const url = new URL(options.authorizeEndpoint)
   url.searchParams.set("prompt", "none")
   url.searchParams.set("client_id", options.clientId)
@@ -130,6 +182,9 @@ function buildAuthorizeUrl(options: SilentReauthOptions): string {
   for (const [key, value] of Object.entries(options.buildParams?.() ?? {})) {
     url.searchParams.set(key, value)
   }
+  // Always wins over a buildParams `state`: this is the CSRF nonce the
+  // callback verifies, not a place for app data.
+  url.searchParams.set("state", state)
   return url.toString()
 }
 
@@ -158,15 +213,30 @@ export async function attemptSilentReauth(options: SilentReauthOptions): Promise
   const callback = parseSilentReauthCallback(location.search)
 
   if (callback.code) {
+    const guard = readGuard(storage)
+    // Only a `code` that answers a redirect *this tab* made is trusted: the
+    // guard must say an attempt is pending, and its nonce must match the
+    // `state` that came back exactly. Anything else — no pending attempt (the
+    // link was never a reply to our redirect), a missing `state`, or a
+    // mismatched one — is treated as a failed attempt and never reaches
+    // `exchangeCode` or `adopt`, so a code an attacker obtained for their own
+    // account can never be used to swap the session in this tab (and, via
+    // `adopt`'s broadcast, every other tab on the origin).
+    const pending = guard?.status === "attempted" && guard.state !== undefined
+    const stateMatches = pending && callback.state !== undefined && callback.state === guard.state
+    if (!stateMatches) {
+      writeGuard(storage, { status: "failed" })
+      return
+    }
+    storage.removeItem(SILENT_REAUTH_GUARD_KEY) // consume the nonce once, before the exchange
     const tokens = await options.exchangeCode(callback.code, options.redirectUri)
-    storage.removeItem(SILENT_REAUTH_GUARD_KEY)
     if (tokens) options.auth.adopt(tokens)
     return
   }
 
   if (callback.error) {
-    const alreadyFailed = storage.getItem(SILENT_REAUTH_GUARD_KEY) === "failed"
-    storage.setItem(SILENT_REAUTH_GUARD_KEY, "failed")
+    const alreadyFailed = readGuard(storage)?.status === "failed"
+    writeGuard(storage, { status: "failed" })
     if (!alreadyFailed && isLoginRequiredError(callback.error)) options.onLoginRequired()
     return
   }
@@ -176,8 +246,9 @@ export async function attemptSilentReauth(options: SilentReauthOptions): Promise
   if (options.auth.isSignedIn()) return
   if (storage.getItem(SILENT_REAUTH_GUARD_KEY) !== null) return
 
-  storage.setItem(SILENT_REAUTH_GUARD_KEY, "attempted")
-  redirect(buildAuthorizeUrl(options))
+  const state = randomState()
+  writeGuard(storage, { status: "attempted", state })
+  redirect(buildAuthorizeUrl(options, state))
 }
 
 /** Clear the guard. Call after an explicit, visible sign-in succeeds, so a
