@@ -1,13 +1,84 @@
 import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { BugIcon, SettingsIcon } from "lucide-react"
 import { describe, expect, it } from "vitest"
 
 import { Sidebar, SidebarContent, SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { SidebarGroups } from "@/shell/sidebar-nav"
-import type { NavGroup } from "@/shell/types"
+import { AnchorLink } from "@/shell/link"
+import { ShellContextProvider, type ShellContextValue } from "@/shell/shell-context"
+import { AppSidebar, SidebarGroups } from "@/shell/sidebar-nav"
+import { defaultPaths, type NavGroup } from "@/shell/types"
 
 const noop = () => {}
+
+function iconGroups(): NavGroup[] {
+  return [
+    {
+      id: "monitor",
+      label: "Monitor",
+      icon: BugIcon,
+      items: [
+        { id: "issues", label: "Issues", href: "/issues" },
+        { id: "performance", label: "Performance", href: "/performance" },
+      ],
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: SettingsIcon,
+      placement: "bottom",
+      items: [{ id: "general", label: "General", href: "/settings/general" }],
+    },
+  ]
+}
+
+function shellValue(appId: string, currentPath: string, nav: NavGroup[]): ShellContextValue {
+  const closed = { open: false }
+  return {
+    app: { id: appId, name: appId },
+    session: {
+      user: { id: "u1", email: "chris@example.com" },
+      orgs: [{ slug: "acme", name: "Acme", role: "member" }],
+      currentOrg: "acme",
+      invitations: [],
+      canCreateOrg: false,
+      staff: false,
+    },
+    currentOrg: undefined,
+    nav,
+    paths: defaultPaths,
+    callbacks: { onSwitch: () => {} },
+    registry: {},
+    LinkComponent: AnchorLink,
+    currentPath,
+    navigate: () => {},
+    orgSwitcher: closed,
+    setOrgSwitcher: noop,
+    scopePicker: closed,
+    setScopePicker: noop,
+    environmentPicker: closed,
+    setEnvironmentPicker: noop,
+    palette: closed,
+    setPalette: noop,
+    switching: false,
+    setSwitching: noop,
+    contextCommands: [],
+    registerCommands: () => () => {},
+  }
+}
+
+function renderAppSidebar(appId: string, currentPath: string, nav: NavGroup[]) {
+  return render(
+    <TooltipProvider>
+      <SidebarProvider>
+        <ShellContextProvider value={shellValue(appId, currentPath, nav)}>
+          <AppSidebar />
+        </ShellContextProvider>
+      </SidebarProvider>
+    </TooltipProvider>,
+  )
+}
 
 function renderGroups(groups: NavGroup[], activeItem: NavGroup["items"][number] | undefined) {
   return render(
@@ -119,5 +190,70 @@ describe("SidebarGroups: single-level fallback (no group carries an icon)", () =
       .getByRole("link", { name: /Performance/ })
       .closest('[data-slot="sidebar-menu-button"]')
     expect(performanceButton).toHaveAttribute("data-active", "true")
+  })
+})
+
+describe("AppSidebar: remembers the rail's selected group and collapsed state per app", () => {
+  it("restores the clicked group and the collapsed state after remount with the same app.id; a different app.id starts fresh", async () => {
+    const user = userEvent.setup()
+    const nav = iconGroups()
+
+    const first = renderAppSidebar("app1", "/issues", nav)
+    expect(first.container.querySelector('[data-slot="sidebar"]')).toHaveAttribute("data-state", "expanded")
+    expect(
+      first.container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]'),
+    ).toHaveTextContent("Monitor")
+
+    await user.click(screen.getByRole("button", { name: "Settings" }))
+    expect(
+      first.container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]'),
+    ).toHaveTextContent("Settings")
+
+    const trigger = first.container.querySelector('[data-slot="sidebar-trigger"]') as HTMLElement
+    await user.click(trigger)
+    expect(first.container.querySelector('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed")
+
+    first.unmount()
+
+    const second = renderAppSidebar("app1", "/issues", nav)
+    expect(second.container.querySelector('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed")
+    expect(
+      second.container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]'),
+    ).toHaveTextContent("Settings")
+    second.unmount()
+
+    const third = renderAppSidebar("app2", "/issues", nav)
+    expect(third.container.querySelector('[data-slot="sidebar"]')).toHaveAttribute("data-state", "expanded")
+    expect(
+      third.container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]'),
+    ).toHaveTextContent("Monitor")
+  })
+})
+
+describe("AppSidebar: the rail's active section follows navigation", () => {
+  it("rerenders with currentPath pointing at an item in another group and switches the rail's aria-current and the panel header", () => {
+    const nav = iconGroups()
+    const { container, rerender } = renderAppSidebar("app3", "/issues", nav)
+
+    expect(screen.getByRole("button", { name: "Monitor" })).toHaveAttribute("aria-current", "true")
+    expect(container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]')).toHaveTextContent(
+      "Monitor",
+    )
+
+    rerender(
+      <TooltipProvider>
+        <SidebarProvider>
+          <ShellContextProvider value={shellValue("app3", "/settings/general", nav)}>
+            <AppSidebar />
+          </ShellContextProvider>
+        </SidebarProvider>
+      </TooltipProvider>,
+    )
+
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "true")
+    expect(screen.getByRole("button", { name: "Monitor" })).not.toHaveAttribute("aria-current")
+    expect(container.querySelector('[data-slot="nav-panel"] [data-slot="sidebar-group-label"]')).toHaveTextContent(
+      "Settings",
+    )
   })
 })

@@ -17,7 +17,9 @@ import {
   SidebarMenuSkeleton,
   SidebarRail,
   SidebarTrigger,
+  useSidebar,
 } from "../components/ui/sidebar"
+import { readJson, writeJson } from "../lib/storage"
 import { modKeyLabel } from "../lib/text"
 import { cn } from "../lib/utils"
 import { ShellLink } from "./link"
@@ -42,6 +44,16 @@ export function findActiveItem(groups: NavGroup[], path: string): NavItem | unde
   return best
 }
 
+/** Collapsed ("icon") state is remembered per app, in localStorage. */
+export function sidebarOpenKey(appId: string) {
+  return `shell.sidebarOpen.${appId}`
+}
+
+/** The rail's selected group is remembered per app, in localStorage. */
+export function navRailGroupKey(appId: string) {
+  return `shell.navRail.selectedGroup.${appId}`
+}
+
 export interface AppSidebarProps {
   loading?: boolean
   /** Nav item ids pinned for a user with no saved pins. */
@@ -52,9 +64,23 @@ export interface AppSidebarProps {
 
 export function AppSidebar({ loading = false, seedPins = [], showRecent = true }: AppSidebarProps) {
   const { app, nav, session, currentPath } = useShell()
+  const { open, setOpen } = useSidebar()
   const active = React.useMemo(() => findActiveItem(nav, currentPath), [nav, currentPath])
   const { pinned, isPinned, toggle } = usePins(app.id, session.user.id, seedPins)
   const recent = useRecentNav(app.id, session.user.id, active?.id)
+
+  // Deliberately keyed on app.id alone: setOpen's identity changes with `open`
+  // itself (see useSidebar), so depending on it here would re-fire this restore
+  // on every toggle and snap the state back to what was last persisted.
+  React.useEffect(() => {
+    const stored = readJson<boolean | null>(sidebarOpenKey(app.id), null)
+    if (stored != null) setOpen(stored)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id])
+
+  React.useEffect(() => {
+    writeJson(sidebarOpenKey(app.id), open)
+  }, [app.id, open])
 
   const byId = React.useMemo(() => {
     const map = new Map<string, NavItem>()
@@ -117,7 +143,7 @@ export function AppSidebar({ loading = false, seedPins = [], showRecent = true }
                 ))}
               </NavSection>
             )}
-            <SidebarGroups groups={nav} activeItem={active} isPinned={isPinned} onTogglePin={toggle} />
+            <SidebarGroups groups={nav} activeItem={active} isPinned={isPinned} onTogglePin={toggle} appId={app.id} />
           </>
         )}
       </SidebarContent>
@@ -136,6 +162,8 @@ export interface SidebarGroupsProps {
   activeItem: NavItem | undefined
   isPinned: (id: string) => boolean
   onTogglePin: (id: string) => void
+  /** Scopes the rail's remembered selected group to this app; omitted skips persistence. */
+  appId?: string
 }
 
 /**
@@ -143,7 +171,7 @@ export interface SidebarGroupsProps {
  * showing the selected group's items when any group carries an icon, else
  * today's flat, single-level list of groups.
  */
-export function SidebarGroups({ groups, activeItem, isPinned, onTogglePin }: SidebarGroupsProps) {
+export function SidebarGroups({ groups, activeItem, isPinned, onTogglePin, appId }: SidebarGroupsProps) {
   if (!groups.some((group) => group.icon)) {
     return (
       <>
@@ -163,21 +191,38 @@ export function SidebarGroups({ groups, activeItem, isPinned, onTogglePin }: Sid
       </>
     )
   }
-  return <NavRailPanel groups={groups} activeItem={activeItem} isPinned={isPinned} onTogglePin={onTogglePin} />
+  return (
+    <NavRailPanel groups={groups} activeItem={activeItem} isPinned={isPinned} onTogglePin={onTogglePin} appId={appId} />
+  )
 }
 
-function NavRailPanel({ groups, activeItem, isPinned, onTogglePin }: SidebarGroupsProps) {
+function NavRailPanel({ groups, activeItem, isPinned, onTogglePin, appId }: SidebarGroupsProps) {
   const activeGroupId = React.useMemo(
     () => groups.find((group) => group.items.some((item) => item.id === activeItem?.id))?.id,
     [groups, activeItem],
   )
   const mainGroups = React.useMemo(() => groups.filter((group) => group.placement !== "bottom"), [groups])
   const bottomGroups = React.useMemo(() => groups.filter((group) => group.placement === "bottom"), [groups])
-  const [selectedGroupId, setSelectedGroupId] = React.useState(() => activeGroupId ?? mainGroups[0]?.id)
+  const [selectedGroupId, setSelectedGroupId] = React.useState(() => {
+    const stored = appId ? readJson<string | null>(navRailGroupKey(appId), null) : null
+    if (stored && groups.some((group) => group.id === stored)) return stored
+    return activeGroupId ?? mainGroups[0]?.id
+  })
 
+  // Skip the first run so a restored selection survives mount; only a later
+  // navigation (activeGroupId changing after mount) should snap the rail.
+  const skipNextActiveSync = React.useRef(true)
   React.useEffect(() => {
+    if (skipNextActiveSync.current) {
+      skipNextActiveSync.current = false
+      return
+    }
     if (activeGroupId) setSelectedGroupId(activeGroupId)
   }, [activeGroupId])
+
+  React.useEffect(() => {
+    if (appId && selectedGroupId) writeJson(navRailGroupKey(appId), selectedGroupId)
+  }, [appId, selectedGroupId])
 
   const selected = groups.find((group) => group.id === selectedGroupId) ?? mainGroups[0] ?? bottomGroups[0]
 
