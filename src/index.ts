@@ -182,6 +182,18 @@ export {
   type StorageEventTarget,
 } from "./auth/cross-tab"
 export { withAuthRetry, type AuthRetryOptions, type AuthTokenSource, type FetchLike } from "./auth/with-auth-retry"
+export {
+  attemptSilentReauth,
+  createCodeExchange,
+  isLoginRequiredError,
+  parseSilentReauthCallback,
+  resetSilentReauthGuard,
+  SILENT_REAUTH_GUARD_KEY,
+  type CreateCodeExchangeOptions,
+  type GuardStorage,
+  type SilentReauthCallback,
+  type SilentReauthOptions,
+} from "./auth/silent-reauth"
 
 // shadcn/ui primitives
 export * from "./components/ui/avatar"
