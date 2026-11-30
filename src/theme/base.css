@@ -469,6 +469,14 @@
       0 0 18px -6px color-mix(in srgb, var(--primary) 70%, transparent);
   }
 
+  /* Selected group on the nav rail: same ring (light) / glow (dark) as an active nav item. */
+  [data-slot="nav-rail-item"][data-active="true"] {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+  .dark [data-slot="nav-rail-item"][data-active="true"] {
+    box-shadow: 0 0 18px -6px color-mix(in srgb, var(--primary) 70%, transparent);
+  }
+
   /* Selected table rows: horizontal accent-soft gradient. */
   [data-slot="table-row"][data-state="selected"] > td {
     background: linear-gradient(

@@ -16,6 +16,8 @@ import {
   SidebarMenuItem,
   SidebarMenuSkeleton,
   SidebarRail,
+  SidebarTrigger,
+  useSidebar,
 } from "../components/ui/sidebar"
 import { modKeyLabel } from "../lib/text"
 import { cn } from "../lib/utils"
@@ -116,19 +118,7 @@ export function AppSidebar({ loading = false, seedPins = [], showRecent = true }
                 ))}
               </NavSection>
             )}
-            {nav.map((group) => (
-              <NavSection key={group.id} label={group.label}>
-                {group.items.map((item) => (
-                  <NavRow
-                    key={item.id}
-                    item={item}
-                    active={active?.id === item.id}
-                    pinned={isPinned(item.id)}
-                    onTogglePin={() => toggle(item.id)}
-                  />
-                ))}
-              </NavSection>
-            ))}
+            <SidebarGroups groups={nav} activeItem={active} isPinned={isPinned} onTogglePin={toggle} />
           </>
         )}
       </SidebarContent>
@@ -139,6 +129,135 @@ export function AppSidebar({ loading = false, seedPins = [], showRecent = true }
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
+  )
+}
+
+export interface SidebarGroupsProps {
+  groups: NavGroup[]
+  activeItem: NavItem | undefined
+  isPinned: (id: string) => boolean
+  onTogglePin: (id: string) => void
+}
+
+/**
+ * Renders the app's nav groups: a rail (one row per group) plus a panel
+ * showing the selected group's items when any group carries an icon, else
+ * today's flat, single-level list of groups.
+ */
+export function SidebarGroups({ groups, activeItem, isPinned, onTogglePin }: SidebarGroupsProps) {
+  if (!groups.some((group) => group.icon)) {
+    return (
+      <>
+        {groups.map((group) => (
+          <NavSection key={group.id} label={group.label}>
+            {group.items.map((item) => (
+              <NavRow
+                key={item.id}
+                item={item}
+                active={activeItem?.id === item.id}
+                pinned={isPinned(item.id)}
+                onTogglePin={() => onTogglePin(item.id)}
+              />
+            ))}
+          </NavSection>
+        ))}
+      </>
+    )
+  }
+  return <NavRailPanel groups={groups} activeItem={activeItem} isPinned={isPinned} onTogglePin={onTogglePin} />
+}
+
+function NavRailPanel({ groups, activeItem, isPinned, onTogglePin }: SidebarGroupsProps) {
+  const activeGroupId = React.useMemo(
+    () => groups.find((group) => group.items.some((item) => item.id === activeItem?.id))?.id,
+    [groups, activeItem],
+  )
+  const mainGroups = React.useMemo(() => groups.filter((group) => group.placement !== "bottom"), [groups])
+  const bottomGroups = React.useMemo(() => groups.filter((group) => group.placement === "bottom"), [groups])
+  const [selectedGroupId, setSelectedGroupId] = React.useState(() => activeGroupId ?? mainGroups[0]?.id)
+
+  React.useEffect(() => {
+    if (activeGroupId) setSelectedGroupId(activeGroupId)
+  }, [activeGroupId])
+
+  const selected = groups.find((group) => group.id === selectedGroupId) ?? mainGroups[0] ?? bottomGroups[0]
+
+  return (
+    <div data-slot="nav-rail-panel" className="flex min-h-0 flex-1">
+      <div
+        data-slot="nav-rail"
+        className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border py-2"
+      >
+        {mainGroups.map((group) => (
+          <NavRailRow
+            key={group.id}
+            group={group}
+            isActiveGroup={group.id === activeGroupId}
+            isSelected={group.id === selected?.id}
+            onSelect={() => setSelectedGroupId(group.id)}
+          />
+        ))}
+        <div data-slot="nav-rail-bottom" className="mt-auto flex flex-col items-center gap-1">
+          {bottomGroups.map((group) => (
+            <NavRailRow
+              key={group.id}
+              group={group}
+              isActiveGroup={group.id === activeGroupId}
+              isSelected={group.id === selected?.id}
+              onSelect={() => setSelectedGroupId(group.id)}
+            />
+          ))}
+          <SidebarTrigger className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" />
+        </div>
+      </div>
+      <div data-slot="nav-panel" className="min-h-0 flex-1 overflow-auto">
+        {selected && (
+          <NavSection label={selected.label}>
+            {selected.items.map((item) => (
+              <NavRow
+                key={item.id}
+                item={item}
+                active={activeItem?.id === item.id}
+                pinned={isPinned(item.id)}
+                onTogglePin={() => onTogglePin(item.id)}
+              />
+            ))}
+          </NavSection>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function NavRailRow({
+  group,
+  isActiveGroup,
+  isSelected,
+  onSelect,
+}: {
+  group: NavGroup
+  isActiveGroup: boolean
+  isSelected: boolean
+  onSelect: () => void
+}) {
+  const Icon = group.icon
+  return (
+    <button
+      type="button"
+      data-slot="nav-rail-item"
+      data-active={isSelected}
+      aria-current={isActiveGroup ? "true" : undefined}
+      aria-label={group.label}
+      title={group.label}
+      onClick={onSelect}
+      className={cn(
+        "flex size-9 items-center justify-center rounded-md text-sidebar-foreground/70 outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 [&_svg]:size-4 [&_svg]:shrink-0",
+        isSelected && "bg-sidebar-accent text-sidebar-accent-foreground",
+      )}
+    >
+      {Icon ? <Icon strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" /> : null}
+      <span className="sr-only">{group.label}</span>
+    </button>
   )
 }
 
@@ -169,6 +288,7 @@ function NavRow({
   onTogglePin: () => void
 }) {
   const Icon = item.icon
+  const { isMobile, setOpenMobile } = useSidebar()
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -181,7 +301,13 @@ function NavRow({
           recent && "text-muted-foreground",
         )}
       >
-        <ShellLink href={item.href} aria-current={active ? "page" : undefined}>
+        <ShellLink
+          href={item.href}
+          aria-current={active ? "page" : undefined}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false)
+          }}
+        >
           {Icon ? <Icon strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" /> : null}
           <span className="flex-1 truncate">{item.label}</span>
           {item.count != null && (
