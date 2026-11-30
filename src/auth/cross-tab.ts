@@ -132,3 +132,49 @@ export interface CrossTabChannelOptions {
 export function createCrossTabChannel(name: string, options: CrossTabChannelOptions = {}): CrossTabChannel {
   return createBroadcastChannel(name) ?? createStorageChannel(name, options.win)
 }
+
+/** What stops two tabs from presenting the same refresh token at once: the
+ *  channel tells the others a rotation happened, but by the time the message
+ *  arrives both may already be in flight to the token endpoint. The lock makes
+ *  that exchange itself exclusive across tabs, so the loser's turn comes only
+ *  after the winner's result is already visible on `this.tokens`. */
+export interface CrossTabLock {
+  /** Run `fn` with the lock held; across every holder requesting the same
+   *  name, only one `fn` runs at a time. Settles with `fn`'s own outcome. */
+  acquire<T>(fn: () => Promise<T>): Promise<T>
+}
+
+/** No exclusion at all: `fn` runs immediately. The shape returned when no
+ *  lock transport is available, so callers never branch on null — the same
+ *  tradeoff `createNullChannel` makes. */
+export function createNullLock(): CrossTabLock {
+  return {
+    acquire<T>(fn: () => Promise<T>): Promise<T> {
+      return fn()
+    },
+  }
+}
+
+/** The slice of the Web Locks API this needs, narrowed so a test can pass a
+ *  stub instead of the real `navigator.locks`. */
+export interface LocksLike {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>
+}
+
+/** A lock backed by `navigator.locks`, or null where it is missing — Safari
+ *  before 15.4, a worker without it, or SSR. */
+export function createWebLock(name: string, locks?: LocksLike | null): CrossTabLock | null {
+  const target =
+    locks === undefined ? ((globalThis.navigator as { locks?: LocksLike } | undefined)?.locks ?? null) : locks
+  if (!target) return null
+  return {
+    acquire<T>(fn: () => Promise<T>): Promise<T> {
+      return target.request(name, fn)
+    },
+  }
+}
+
+/** The Web Locks API where it exists, no exclusion where it does not. */
+export function createCrossTabLock(name: string, locks?: LocksLike | null): CrossTabLock {
+  return createWebLock(name, locks) ?? createNullLock()
+}
